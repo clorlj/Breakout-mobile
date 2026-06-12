@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DotGothic16&display=swap" rel="stylesheet">
+    <title>벽돌 게임 (기사 출동! - 모바일)</title>
+    <style>
+        body {
+            margin: 0;
+            background-color: #333;
+            overflow: hidden; 
+            /* 모바일 화면 전체 드래그 방지 */
+            touch-action: none; 
+        }
+        #gameBox {
+            position: relative;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-image: url('./background.png');
+            background-size: cover;
+            background-position: center;
+        }
+        canvas {
+            border: 4px solid white;
+            background-color: rgba(0, 0, 0, 0.4); /* 모바일에서는 살짝 어둡게 깔아주면 더 잘 보입니다 */
+            max-width: 98vw;
+            max-height: 98vh;
+            border-radius: 8px;
+            touch-action: none; 
+        }
+        
+        .btn {
+            padding: 12px 24px;
+            background-color: white;
+            color: #111;
+            font-size: 20px;
+            font-weight: bold;
+            cursor: pointer;
+            border: none;
+            border-radius: 8px;
+            font-family: 'DotGothic16', sans-serif;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            width: 140px; /* 버튼 크기 통일 */
+        }
+        .btn:hover, .btn:active {
+            background-color: #ddd;
+            transform: translateY(2px);
+        }
+
+        #initScreen {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 30px;
+            width: 100%;
+        }
+
+        #titleImg {
+            width: 85%;
+            max-width: 400px; 
+            object-fit: contain;
+        }
+
+        #startBtns {
+            display: flex;
+            flex-direction: column; /* 모바일에선 세로로 배치 */
+            gap: 15px;
+        }
+
+        #resultBtns {
+            position: absolute;
+            top: 70%; 
+            left: 50%;
+            transform: translateX(-50%);
+            display: none; 
+            flex-direction: column; /* 세로 배치 */
+            gap: 15px;
+            opacity: 0;
+            transition: opacity 0.5s ease;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameBox">
+        <canvas width="360" height="540"></canvas>
+        
+        <div id="initScreen">
+            <img src="./title.png" id="titleImg" alt="GAME TITLE">
+            <div id="startBtns">
+                <button class="btn" onclick="selectStage(0)">STAGE 1</button>
+                <button class="btn" onclick="selectStage(1)">STAGE 2</button>
+                <button class="btn" onclick="selectStage(2)">FINAL</button>
+            </div>
+        </div>
+        
+        <div id="resultBtns">
+            <button id="levelSelectBtn" class="btn">단계 선택</button>
+            <button id="restartBtn" class="btn">다시 시작</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.querySelector("canvas");
+        const ctx = canvas.getContext("2d");
+        
+        const initScreen = document.getElementById("initScreen");
+        const resultBtns = document.getElementById("resultBtns");
+        const levelSelectBtn = document.getElementById("levelSelectBtn");
+        const restartBtn = document.getElementById("restartBtn");
+
+        const ballImg = new Image();
+        ballImg.src = './ball.png';
+        
+        const bladeImg = new Image();
+        bladeImg.src = './blade.png'; 
+        
+        const clearImg = new Image();
+        clearImg.src = './clear.png'; 
+    
+        // 모바일 최적화 및 난이도 하향 (세로형 화면 적용)
+        const LEVELS = [
+            { w: 360, h: 540, c: 4, r: 4, sx: 4, sy: -4, title: "STAGE 1" },
+            { w: 360, h: 640, c: 5, r: 5, sx: 5, sy: -4.5, title: "STAGE 2" },
+            { w: 360, h: 740, c: 6, r: 7, sx: 5.5, sy: -5.5, title: "FINAL" } 
+        ];
+        
+        let currentLevelIdx = 0; 
+        
+        let currentW = 360;
+        let currentH = 540;
+        let targetW = 360;
+        let targetH = 540;
+
+        let ballR = 15.5; 
+        let ballX = canvas.width / 2;
+        let ballY = canvas.height - 80;
+        let ballSpeedX, ballSpeedY;
+
+        // 폰 화면에서 치기 쉽도록 바(검) 크기를 화면 너비의 약 1/3로 설정
+        let barW = 110; 
+        let barH = 15;
+        let barX = canvas.width / 2 - barW / 2;
+        let barY = canvas.height - 60; 
+
+        let bricks = [];
+        let bricksW = 0; 
+        let bricksH = 25;
+        let bricksGap = 8;
+        let remainingBricks = 0; 
+
+        let gameState = 'INIT'; 
+        let countdownNum = 3;
+        let clearAlpha = 0; 
+        let rainbowHue = 0; 
+        let flashState = true; 
+
+        function setupBoardForLevel(levelData) {
+            ballSpeedX = levelData.sx;
+            ballSpeedY = levelData.sy; 
+            
+            barX = canvas.width / 2 - barW / 2;
+            barY = canvas.height - 60;
+            
+            ballX = canvas.width / 2;
+            ballY = canvas.height - 100;
+            
+            clearAlpha = 0;
+            bricks = [];
+            remainingBricks = 0;
+
+            let cols = levelData.c;
+            let rows = levelData.r;
+            
+            // 화면 크기에 맞게 블록 가로 사이즈 자동 계산
+            bricksW = (canvas.width - ((cols + 1) * bricksGap)) / cols;
+            let startX = bricksGap;
+
+            for(let row = 0; row < rows ; row++){
+                for(let col = 0; col < cols; col++){
+                    
+                    let isShow = true;
+
+                    // 파이널 스테이지 중간 뚫어놓기 효과 (모바일 버전에 맞게 수정)
+                    if (currentLevelIdx === 2) {
+                        if (col >= 2 && col <= 3 && row >= 2 && row <= 4) {
+                            isShow = false;
+                        }
+                    }
+
+                    if (isShow) {
+                        bricks.push({
+                            x : startX + col * (bricksW + bricksGap),
+                            y : 60 + row * (bricksH + bricksGap), 
+                            show : true  
+                        });
+                        remainingBricks++; 
+                    }
+                }
+            }
+        }
+
+        function startCountdown() {
+            gameState = 'COUNTDOWN';
+            countdownNum = 3;
+
+            let countInterval = setInterval(() => {
+                countdownNum--;
+                if(countdownNum <= 0) {
+                    clearInterval(countInterval);
+                    gameState = 'PLAYING';
+                }
+            }, 1000);
+        }
+
+        function showResultButtons() {
+            resultBtns.style.display = 'flex';
+            setTimeout(() => resultBtns.style.opacity = '1', 50);
+        }
+
+        function hideResultButtons() {
+            resultBtns.style.opacity = '0';
+            setTimeout(() => resultBtns.style.display = 'none', 500);
+        }
+
+        window.selectStage = function(idx) {
+            initScreen.style.display = "none";
+            currentLevelIdx = idx;
+            triggerLevelTransition(idx);
+        };
+
+        restartBtn.addEventListener("click", () => {
+            hideResultButtons();
+            setupBoardForLevel(LEVELS[currentLevelIdx]);
+            startCountdown();
+        });
+
+        levelSelectBtn.addEventListener("click", () => {
+            hideResultButtons();
+            gameState = 'INIT';
+            bricks = []; 
+            
+            currentW = 360;
+            currentH = 540;
+            canvas.width = currentW;
+            canvas.height = currentH;
+            
+            ballX = canvas.width / 2;
+            ballY = canvas.height - 100;
+            barX = canvas.width / 2 - barW / 2;
+            initScreen.style.display = "flex";
+        });
+
+        function triggerLevelTransition(targetIdx) {
+            targetW = LEVELS[targetIdx].w;
+            targetH = LEVELS[targetIdx].h;
+            gameState = 'TRANSITIONING';
+        }
+
+        function startFlashing() {
+            gameState = 'FLASHING';
+            flashState = false; 
+            setTimeout(() => flashState = true, 300); 
+            setTimeout(() => flashState = false, 600); 
+            setTimeout(() => flashState = true, 900); 
+            setTimeout(() => {
+                startCountdown();
+            }, 1200);
+        }
+
+        function endGame(){
+            gameState = 'GAMEOVER';
+            showResultButtons();
+        }
+
+        function gameClear(){
+            gameState = 'CLEAR_WAIT'; 
+            setTimeout(() => {
+                gameState = 'CLEAR_ANIMATING';
+            }, 800); 
+        }
+
+        function move(){
+            ballX += ballSpeedX;
+            ballY += ballSpeedY;
+
+            if(ballX + ballR > canvas.width || ballX - ballR < 0) ballSpeedX *= -1;
+            if(ballY - ballR < 0) ballSpeedY *= -1;
+
+            if(ballY + ballR > barY && ballY - ballR < barY + barH && ballX + ballR > barX && ballX - ballR < barX + barW) {
+                if(ballY < barY + barH/2) {
+                    ballSpeedY *= -1;
+                    ballY = barY - ballR;
+                }
+            }
+
+            for(let i = 0; i < bricks.length; i++){
+                let b = bricks[i];
+                if(b.show && ballX + ballR > b.x && ballX - ballR < b.x + bricksW && ballY + ballR > b.y && ballY - ballR < b.y + bricksH){
+                    b.show = false;
+                    ballSpeedY *= -1;
+                    remainingBricks--; 
+
+                    if(remainingBricks <= 0){
+                        gameClear();
+                        return; 
+                    }
+                }
+            }
+
+            if(ballY - ballR > canvas.height) endGame();
+        }
+
+        function animate(){
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            rainbowHue += 2; 
+
+            if (gameState === 'TRANSITIONING') {
+                let diffW = targetW - currentW;
+                let diffH = targetH - currentH;
+                
+                currentW += diffW * 0.08;
+                currentH += diffH * 0.08;
+
+                canvas.width = Math.round(currentW);
+                canvas.height = Math.round(currentH);
+
+                barX = canvas.width / 2 - barW / 2;
+                barY = canvas.height - 60;
+                ballX = canvas.width / 2;
+                ballY = canvas.height - 100;
+
+                ctx.fillStyle = "white";
+                // 모바일에 맞게 폰트 축소
+                ctx.font = "bold 30px DotGothic16, sans-serif";
+                ctx.textAlign = "center";
+                ctx.fillText(LEVELS[currentLevelIdx].title + " 로딩 중...", canvas.width/2, canvas.height/2);
+
+                if (Math.abs(diffW) < 1.5 && Math.abs(diffH) < 1.5) {
+                    currentW = targetW;
+                    currentH = targetH;
+                    canvas.width = targetW;
+                    canvas.height = targetH;
+                    setupBoardForLevel(LEVELS[currentLevelIdx]);
+                    startFlashing();
+                }
+            } 
+            else if (gameState !== 'INIT') { 
+                
+                ctx.save();
+                ctx.translate(ballX, ballY); 
+                let angle = Math.atan2(ballSpeedY, ballSpeedX);
+                ctx.rotate(angle);
+                ctx.drawImage(ballImg, -31 / 2, -33 / 2, 31, 33);
+                ctx.restore();
+
+                // 모바일 바 크기에 맞게 블레이드 이미지 그리기 비율 조절
+                let imgDrawW = barW + 10; 
+                let imgDrawH = 40;
+                let imgDrawX = barX - ((imgDrawW - barW) / 2);
+                let imgDrawY = barY - ((imgDrawH - barH) / 2);
+                ctx.drawImage(bladeImg, imgDrawX, imgDrawY, imgDrawW, imgDrawH);
+
+                for(let i = 0; i < bricks.length; i++){ 
+                    if(bricks[i].show && flashState){
+                        ctx.fillStyle = `hsl(${(rainbowHue + i * 5) % 360}, 80%, 60%)`;
+                        ctx.fillRect(bricks[i].x, bricks[i].y, bricksW, bricksH);
+                        ctx.strokeStyle = "rgba(0,0,0,0.3)";
+                        ctx.lineWidth = 2;
+                        ctx.strokeRect(bricks[i].x, bricks[i].y, bricksW, bricksH);
+                    }
+                }
+
+                if (gameState === 'COUNTDOWN') {
+                    ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    
+                    ctx.fillStyle = "white";
+                    ctx.font = "bold 100px DotGothic16, sans-serif";
+                    ctx.textAlign = "center";
+                    ctx.fillText(countdownNum, canvas.width/2, canvas.height/2 + 35);
+                } 
+                else if (gameState === 'PLAYING') {
+                    move(); 
+                }
+                else if (gameState === 'CLEAR_ANIMATING' || gameState === 'CLEAR_DONE') {
+                    ctx.fillStyle = "rgba(0,0,0,0.7)";
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                    ctx.save();
+                    ctx.globalAlpha = clearAlpha;
+                    
+                    // 클리어 이미지 크기 모바일에 맞춰 조정
+                    let clearDrawW = canvas.width * 0.8; 
+                    let clearDrawH = clearDrawW * (1122 / 1402); 
+                    
+                    ctx.drawImage(clearImg, canvas.width/2 - clearDrawW/2, canvas.height/2 - clearDrawH/2 - 40, clearDrawW, clearDrawH);
+                    ctx.restore();
+
+                    if (gameState === 'CLEAR_ANIMATING') {
+                        clearAlpha += 0.02; 
+                        if (clearAlpha >= 1) {
+                            clearAlpha = 1; 
+                            gameState = 'CLEAR_DONE';
+                            setTimeout(() => {
+                                showResultButtons();
+                            }, 500); 
+                        }
+                    }
+                }
+                else if (gameState === 'GAMEOVER') {
+                    ctx.fillStyle = "rgba(0,0,0,0.7)";
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                    ctx.fillStyle = "red";
+                    ctx.font = "bold 50px DotGothic16, sans-serif";
+                    ctx.textAlign = "center";
+                    ctx.fillText("GAME OVER", canvas.width/2, canvas.height/2);
+                }
+            }
+
+            requestAnimationFrame(animate); 
+        }
+
+        // --- 마우스 및 터치 조작 통합 처리 ---
+        function updatePaddlePosition(clientX) {
+            if (gameState === 'GAMEOVER' || gameState.startsWith('CLEAR') || gameState === 'TRANSITIONING') return;
+
+            let rect = canvas.getBoundingClientRect();
+            let scaleX = canvas.width / rect.width; 
+            let mappedX = (clientX - rect.left) * scaleX;
+            
+            barX = mappedX - barW/2;
+
+            if(barX < 0) barX = 0;
+            if(barX + barW > canvas.width) barX = canvas.width - barW; 
+        }
+
+        // PC 마우스 호환
+        canvas.addEventListener("mousemove", function(e){
+            updatePaddlePosition(e.clientX);
+        });
+
+        // 모바일 터치 호환
+        canvas.addEventListener("touchmove", function(e){
+            e.preventDefault(); // 터치 시 화면 스크롤 방지
+            updatePaddlePosition(e.touches[0].clientX);
+        }, { passive: false });
+
+        canvas.addEventListener("touchstart", function(e){
+            e.preventDefault(); 
+            updatePaddlePosition(e.touches[0].clientX);
+        }, { passive: false });
+
+        animate(); 
+    
+    </script>
+</body>
+</html>
